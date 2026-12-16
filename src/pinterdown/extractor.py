@@ -12,7 +12,6 @@ def is_valid_media_url(url: str) -> bool:
         return False
     lower = url.lower()
     
-    # Reject placeholders, avatars, icons, badges, UI elements
     invalid_keywords = [
         'avatar', 'profile', 'user', '140x140', '75x75', 'icon', 'logo', 
         'emoji', 'badge', 'placeholder', 'default', 'blank', 'loading',
@@ -22,14 +21,13 @@ def is_valid_media_url(url: str) -> bool:
         if kw in lower:
             return False
             
-    # Must be pinimg for images or valid video stream
     if 'i.pinimg.com' in lower or '.mp4' in lower or '.m3u8' in lower:
         return True
         
     return False
 
 def extract_media_info(url: str, timeout: int = DEFAULT_TIMEOUT, debug: bool = False) -> dict:
-    """Extracts confirmed real media info for a Pinterest Pin, rejecting generic placeholders or incorrect assets."""
+    """Extracts confirmed real media info for a Pinterest Pin using OpenGraph and PWS JSON (no unsafe CSS regex matching)."""
     pin_id = extract_pin_id(url)
     if debug:
         print(f"[DEBUG] Extraindo mídia para URL: {url} (Pin ID: {pin_id})")
@@ -115,28 +113,12 @@ def extract_media_info(url: str, timeout: int = DEFAULT_TIMEOUT, debug: bool = F
             except Exception:
                 pass
 
-    # TIER 3: Strict HTML scanning for valid pinimg originals or mp4 streams (excluding avatars/icons)
-    if not media_url:
-        video_matches = re.findall(r'https?://[^\s<>"]+?\.mp4(?:\?[^\s<>"]*)?', resp.text)
-        valid_vids = [v for v in video_matches if is_valid_media_url(v)]
-        if valid_vids:
-            media_type = "video"
-            media_url = valid_vids[0]
-            source_method = "HTML Regex .mp4"
-        else:
-            img_matches = re.findall(r'https://i\.pinimg\.com/originals/[a-zA-Z0-9/_-]+\.(?:jpg|png|webp|gif)', resp.text)
-            valid_imgs = [i for i in img_matches if is_valid_media_url(i)]
-            if valid_imgs:
-                media_type = "image"
-                media_url = valid_imgs[0]
-                source_method = "HTML Regex originals"
-
     if debug:
         print(f"[DEBUG] Método de extração utilizado: {source_method}")
         print(f"[DEBUG] URL de mídia confirmada: {media_url}")
 
     if not media_url or not is_valid_media_url(media_url):
-        raise RuntimeError("Não foi possível confirmar a mídia real (imagem ou vídeo) deste Pin. O conteúdo pode ser restrito ou indisponível.")
+        raise RuntimeError("Não foi possível confirmar a mídia real deste Pin (possível bloqueio anti-bot ou Pin restrito pelo Pinterest).")
 
     return {
         "pin_id": pin_id,
