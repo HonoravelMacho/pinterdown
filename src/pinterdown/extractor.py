@@ -1,10 +1,22 @@
 import json
+import os
 import re
 from bs4 import BeautifulSoup
 import requests
 from urllib.parse import urlparse
 from .config import HEADERS, DEFAULT_TIMEOUT
 from .resolver import extract_pin_id
+
+def parse_cookie_string(cookie_str: str) -> dict:
+    """Parses a cookie string (e.g. 'key1=val1; key2=val2') into a dictionary."""
+    cookies = {}
+    if not cookie_str:
+        return cookies
+    for item in cookie_str.split(';'):
+        if '=' in item:
+            k, v = item.split('=', 1)
+            cookies[k.strip()] = v.strip()
+    return cookies
 
 def is_valid_media_url(url: str) -> bool:
     """Validates that a media URL is a real pin media asset and not a placeholder, avatar, or UI icon."""
@@ -26,20 +38,27 @@ def is_valid_media_url(url: str) -> bool:
         
     return False
 
-def extract_media_info(url: str, timeout: int = DEFAULT_TIMEOUT, debug: bool = False) -> dict:
-    """Extracts confirmed real media info for a Pinterest Pin using OpenGraph and PWS JSON (no unsafe CSS regex matching)."""
+def extract_media_info(url: str, timeout: int = DEFAULT_TIMEOUT, debug: bool = False, cookie_str: str = None) -> dict:
+    """Extracts confirmed real media info for a Pinterest Pin using OpenGraph and PWS JSON, supporting optional session cookies."""
     pin_id = extract_pin_id(url)
     if debug:
         print(f"[DEBUG] Extraindo mídia para URL: {url} (Pin ID: {pin_id})")
 
+    # Determine cookies: argument > environment variable
+    raw_cookies = cookie_str or os.environ.get("PINTEREST_COOKIES", "")
+    cookies = parse_cookie_string(raw_cookies)
+
+    if debug and cookies:
+        print(f"[DEBUG] Utilizando {len(cookies)} cookie(s) de sessão para autenticação.")
+
     try:
-        resp = requests.get(url, headers=HEADERS, timeout=timeout)
+        resp = requests.get(url, headers=HEADERS, cookies=cookies, timeout=timeout)
         resp.raise_for_status()
     except requests.exceptions.HTTPError as e:
         if e.response.status_code == 404:
             raise RuntimeError("Pin não encontrado ou removido (404).")
         elif e.response.status_code == 403:
-            raise RuntimeError("Acesso negado ao Pin (possível Pin privado, restrito ou bloqueio anti-bot).")
+            raise RuntimeError("Acesso negado ao Pin (Pin privado ou bloqueio anti-bot do Pinterest). Dica: use a flag --cookie para passar seus cookies de sessão.")
         else:
             raise RuntimeError(f"Erro HTTP {e.response.status_code} ao acessar o Pin.")
     except Exception as e:
@@ -118,7 +137,7 @@ def extract_media_info(url: str, timeout: int = DEFAULT_TIMEOUT, debug: bool = F
         print(f"[DEBUG] URL de mídia confirmada: {media_url}")
 
     if not media_url or not is_valid_media_url(media_url):
-        raise RuntimeError("Não foi possível confirmar a mídia real deste Pin (possível bloqueio anti-bot ou Pin restrito pelo Pinterest).")
+        raise RuntimeError("Não foi possível confirmar a mídia real deste Pin. O Pinterest exigiu autenticação. Dica: passe seus cookies de sessão do navegador usando a flag --cookie '_pinterest_sess=...; csrftoken=...' ou a variável de ambiente PINTEREST_COOKIES.")
 
     return {
         "pin_id": pin_id,

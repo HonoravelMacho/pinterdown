@@ -14,6 +14,7 @@ def main():
     parser.add_argument("url", nargs="?", help="URL do Pin do Pinterest (ex: https://pin.it/... ou https://pinterest.com/pin/...)")
     parser.add_argument("-o", "--output", default=".", help="Diretório de destino (padrão: diretório atual .)")
     parser.add_argument("-n", "--name", help="Sobrescreve o nome padrão extraído do Pinterest")
+    parser.add_argument("-c", "--cookie", help="String de cookies de sessão do Pinterest (ex: '_pinterest_sess=...; csrftoken=...')")
     
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--only-image", action="store_true", help="Baixa apenas se for imagem")
@@ -41,7 +42,7 @@ def main():
         if not args.quiet and not args.json:
             print("[*] Extraindo informações da mídia...")
 
-        media_info = extract_media_info(resolved_url, timeout=args.timeout, debug=args.debug)
+        media_info = extract_media_info(resolved_url, timeout=args.timeout, debug=args.debug, cookie_str=args.cookie)
 
         # Apply type filters
         if args.only_image and media_info["type"] != "image":
