@@ -1,0 +1,42 @@
+# Pinterdown 📌
+
+`pinterdown` é uma ferramenta CLI multiplataforma em Python para baixar imagens e vídeos do Pinterest em **máxima resolução** direto pelo terminal.
+
+[![Publish](https://github.com/HonoravelMacho/pinterdown/actions/workflows/publish.yml/badge.svg)](https://github.com/HonoravelMacho/pinterdown/actions/workflows/publish.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+
+## 🚀 Instalação
+
+```bash
+pip install .
+```
+
+## 📖 Uso
+
+### Uso Simples
+```bash
+pinterdown https://pin.it/abc123xyz
+# ou
+pinterdown https://www.pinterest.com/pin/1234567890/
+```
+
+### Flags Opcionais
+- `-o, --output DIR`: Diretório de destino (padrão: diretório atual `.`).
+- `-n, --name NOME`: Sobrescreve o nome padrão extraído do Pinterest.
+- `--only-image`: Baixa apenas se for imagem.
+- `--only-video`: Baixa apenas se for vídeo.
+- `--json`: Retorna saída estruturada em JSON (ideal para scripts).
+- `-q, --quiet`: Modo silencioso (imprime apenas o caminho final).
+- `--force`: Permite sobrescrever arquivo existente.
+- `--timeout SEG`: Timeout de rede em segundos (padrão: 15).
+- `-v, --version`: Exibe a versão.
+
+## 🛠️ Desenvolvimento e Testes
+
+```bash
+pip install -e .
+pytest
+```
+
+## 📄 Licença
+Distribuído sob a licença MIT. Veja `LICENSE` para mais detalhes.
