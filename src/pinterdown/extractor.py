@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 from .config import HEADERS, DEFAULT_TIMEOUT
 
 def extract_media_info(url: str, timeout: int = DEFAULT_TIMEOUT) -> dict:
-    """Extracts media info (image or video, title, direct download URL) from Pinterest pin page using OpenGraph and meta tags."""
+    """Extracts media info using a 3-tier strategy: OpenGraph, PWS JSON, and Regex HTML scanning."""
     try:
         resp = requests.get(url, headers=HEADERS, timeout=timeout)
         resp.raise_for_status()
@@ -36,23 +36,20 @@ def extract_media_info(url: str, timeout: int = DEFAULT_TIMEOUT) -> dict:
     media_url = None
     resolution = "original"
 
-    # 1. Check for video via OpenGraph meta tags
+    # TIER 1: OpenGraph meta tags
     og_video = soup.find("meta", property="og:video") or soup.find("meta", property="og:video:secure_url")
     if og_video and og_video.get("content"):
         media_type = "video"
         media_url = og_video["content"]
 
-    # 2. Check for image via OpenGraph meta tags
     if not media_url:
         og_image = soup.find("meta", property="og:image")
         if og_image and og_image.get("content"):
             media_type = "image"
             media_url = og_image["content"]
-            # Convert Pinterest thumbnail/preview URL to maximum resolution originals/
-            # e.g., https://i.pinimg.com/736x/... or /236x/... -> https://i.pinimg.com/originals/...
             media_url = re.sub(r'/\d+x/', '/originals/', media_url)
 
-    # 3. Fallback: search JSON PWS data if OpenGraph didn't yield media_url
+    # TIER 2: PWS JSON data
     if not media_url:
         script_tag = soup.find("script", id="__PWS_DATA__")
         if script_tag and script_tag.string:
@@ -78,6 +75,26 @@ def extract_media_info(url: str, timeout: int = DEFAULT_TIMEOUT) -> dict:
                                 resolution = f"{best_img.get('width', '')}x{best_img.get('height', '')}".strip('x')
             except Exception:
                 pass
+
+    # TIER 3: Regex scanning in raw HTML text for original image/video URLs
+    if not media_url:
+        # Search for .mp4 video URLs first
+        video_matches = re.findall(r'https?://[^\s<>"]+?\.mp4(?:\?[^\s<>"]*)?', resp.text)
+        if video_matches:
+            media_type = "video"
+            media_url = video_matches[0]
+        else:
+            # Search for originals image URLs
+            img_matches = re.findall(r'https://i\.pinimg\.com/originals/[a-zA-Z0-9/_-]+\.(?:jpg|png|webp|gif)', resp.text)
+            if img_matches:
+                media_type = "image"
+                media_url = img_matches[0]
+            else:
+                # Any pinimg image URL
+                any_img = re.findall(r'https://i\.pinimg\.com/[a-zA-Z0-9/_-]+\.(?:jpg|png|webp|gif)', resp.text)
+                if any_img:
+                    media_type = "image"
+                    media_url = re.sub(r'/\d+x/', '/originals/', any_img[0])
 
     if not media_url:
         raise RuntimeError("Não foi possível extrair a mídia (imagem ou vídeo) deste Pin. Verifique se a URL é válida ou se o Pin é público.")
