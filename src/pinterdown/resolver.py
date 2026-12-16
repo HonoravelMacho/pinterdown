@@ -4,7 +4,7 @@ from urllib.parse import urlparse, urlunparse, parse_qs
 from .config import HEADERS, DEFAULT_TIMEOUT
 
 def resolve_url(url: str, timeout: int = DEFAULT_TIMEOUT) -> str:
-    """Resolves short links (pin.it/...) and normalizes Pinterest URLs by removing tracking parameters."""
+    """Resolves short links (pin.it/...) and normalizes Pinterest URLs to canonical /pin/{id}/ format."""
     if not url.startswith("http://") and not url.startswith("https://"):
         url = "https://" + url
 
@@ -20,9 +20,13 @@ def resolve_url(url: str, timeout: int = DEFAULT_TIMEOUT) -> str:
         except Exception as e:
             raise RuntimeError(f"Erro ao resolver URL: {e}")
 
-    # Clean query parameters / tracking
+    # Extract Pin ID and build canonical pin URL
+    pin_id = extract_pin_id(final_url)
+    if pin_id and pin_id != "unknown":
+        return f"https://www.pinterest.com/pin/{pin_id}/"
+
+    # Fallback to general clean URL if no pin id found
     parsed = urlparse(final_url)
-    # Pinterest pin URLs usually look like https://www.pinterest.com/pin/123456789/ or similar
     clean_path = parsed.path.rstrip('/')
     cleaned = urlunparse((parsed.scheme, parsed.netloc, clean_path, '', '', ''))
     return cleaned
