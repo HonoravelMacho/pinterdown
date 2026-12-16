@@ -4,9 +4,36 @@ from bs4 import BeautifulSoup
 import requests
 from urllib.parse import urlparse
 from .config import HEADERS, DEFAULT_TIMEOUT
+from .resolver import extract_pin_id
 
-def extract_media_info(url: str, timeout: int = DEFAULT_TIMEOUT) -> dict:
-    """Extracts media info using a 3-tier strategy: OpenGraph, PWS JSON, and Regex HTML scanning."""
+def is_valid_media_url(url: str) -> bool:
+    """Validates that a media URL is a real pin media asset and not a placeholder, avatar, or UI icon."""
+    if not url or not isinstance(url, str):
+        return False
+    lower = url.lower()
+    
+    # Reject placeholders, avatars, icons, badges, UI elements
+    invalid_keywords = [
+        'avatar', 'profile', 'user', '140x140', '75x75', 'icon', 'logo', 
+        'emoji', 'badge', 'placeholder', 'default', 'blank', 'loading',
+        'sprite', 'button', 'banner'
+    ]
+    for kw in invalid_keywords:
+        if kw in lower:
+            return False
+            
+    # Must be pinimg for images or valid video stream
+    if 'i.pinimg.com' in lower or '.mp4' in lower or '.m3u8' in lower:
+        return True
+        
+    return False
+
+def extract_media_info(url: str, timeout: int = DEFAULT_TIMEOUT, debug: bool = False) -> dict:
+    """Extracts confirmed real media info for a Pinterest Pin, rejecting generic placeholders or incorrect assets."""
+    pin_id = extract_pin_id(url)
+    if debug:
+        print(f"[DEBUG] Extraindo mídia para URL: {url} (Pin ID: {pin_id})")
+
     try:
         resp = requests.get(url, headers=HEADERS, timeout=timeout)
         resp.raise_for_status()
@@ -35,19 +62,26 @@ def extract_media_info(url: str, timeout: int = DEFAULT_TIMEOUT) -> dict:
     media_type = "image"
     media_url = None
     resolution = "original"
+    source_method = None
 
     # TIER 1: OpenGraph meta tags
     og_video = soup.find("meta", property="og:video") or soup.find("meta", property="og:video:secure_url")
     if og_video and og_video.get("content"):
-        media_type = "video"
-        media_url = og_video["content"]
+        vid_url = og_video["content"]
+        if is_valid_media_url(vid_url):
+            media_type = "video"
+            media_url = vid_url
+            source_method = "OpenGraph og:video"
 
     if not media_url:
         og_image = soup.find("meta", property="og:image")
         if og_image and og_image.get("content"):
-            media_type = "image"
-            media_url = og_image["content"]
-            media_url = re.sub(r'/\d+x/', '/originals/', media_url)
+            img_url = og_image["content"]
+            img_url = re.sub(r'/\d+x/', '/originals/', img_url)
+            if is_valid_media_url(img_url):
+                media_type = "image"
+                media_url = img_url
+                source_method = "OpenGraph og:image"
 
     # TIER 2: PWS JSON data
     if not media_url:
@@ -60,65 +94,56 @@ def extract_media_info(url: str, timeout: int = DEFAULT_TIMEOUT) -> dict:
                     videos = pin_info.get("videos") or pin_info.get("video_list")
                     if videos:
                         best_vid = _select_best_video(videos)
-                        if best_vid and "url" in best_vid:
+                        if best_vid and "url" in best_vid and is_valid_media_url(best_vid["url"]):
                             media_type = "video"
                             media_url = best_vid["url"]
                             resolution = f"{best_vid.get('width', '')}x{best_vid.get('height', '')}".strip('x')
+                            source_method = "PWS JSON video"
                     
                     if not media_url:
                         images = pin_info.get("images") or pin_info.get("image_spec_fluids")
                         if images:
                             best_img = _select_best_image(images)
                             if best_img and "url" in best_img:
-                                media_type = "image"
-                                media_url = best_img["url"]
-                                resolution = f"{best_img.get('width', '')}x{best_img.get('height', '')}".strip('x')
+                                img_url = best_img["url"]
+                                img_url = re.sub(r'/\d+x/', '/originals/', img_url)
+                                if is_valid_media_url(img_url):
+                                    media_type = "image"
+                                    media_url = img_url
+                                    resolution = f"{best_img.get('width', '')}x{best_img.get('height', '')}".strip('x')
+                                    source_method = "PWS JSON image"
             except Exception:
                 pass
 
-    # TIER 3: Regex scanning in raw HTML text for original image/video URLs
+    # TIER 3: Strict HTML scanning for valid pinimg originals or mp4 streams (excluding avatars/icons)
     if not media_url:
-        # Search for .mp4 video URLs first
         video_matches = re.findall(r'https?://[^\s<>"]+?\.mp4(?:\?[^\s<>"]*)?', resp.text)
-        if video_matches:
+        valid_vids = [v for v in video_matches if is_valid_media_url(v)]
+        if valid_vids:
             media_type = "video"
-            media_url = video_matches[0]
+            media_url = valid_vids[0]
+            source_method = "HTML Regex .mp4"
         else:
-            # Search for originals image URLs
             img_matches = re.findall(r'https://i\.pinimg\.com/originals/[a-zA-Z0-9/_-]+\.(?:jpg|png|webp|gif)', resp.text)
-            if img_matches:
+            valid_imgs = [i for i in img_matches if is_valid_media_url(i)]
+            if valid_imgs:
                 media_type = "image"
-                media_url = img_matches[0]
-            else:
-                # Any pinimg image URL
-                any_img = re.findall(r'https://i\.pinimg\.com/[a-zA-Z0-9/_-]+\.(?:jpg|png|webp|gif)', resp.text)
-                if any_img:
-                    media_type = "image"
-                    media_url = re.sub(r'/\d+x/', '/originals/', any_img[0])
+                media_url = valid_imgs[0]
+                source_method = "HTML Regex originals"
 
-    if not media_url:
-        raise RuntimeError("Não foi possível extrair a mídia (imagem ou vídeo) deste Pin. Verifique se a URL é válida ou se o Pin é público.")
+    if debug:
+        print(f"[DEBUG] Método de extração utilizado: {source_method}")
+        print(f"[DEBUG] URL de mídia confirmada: {media_url}")
 
-    # Determine extension
-    if media_type == "video":
-        ext = "mp4"
-        if ".m3u8" in media_url:
-            ext = "m3u8"
-    else:
-        parsed_url = urlparse(media_url)
-        path = parsed_url.path
-        if "." in path:
-            ext = path.rsplit(".", 1)[1].split("?")[0].lower()
-            if ext not in ["jpg", "jpeg", "png", "webp", "gif"]:
-                ext = "jpg"
-        else:
-            ext = "jpg"
+    if not media_url or not is_valid_media_url(media_url):
+        raise RuntimeError("Não foi possível confirmar a mídia real (imagem ou vídeo) deste Pin. O conteúdo pode ser restrito ou indisponível.")
 
     return {
+        "pin_id": pin_id,
         "type": media_type,
         "url": media_url,
-        "title": title or "pin_download",
-        "ext": ext,
+        "title": title if title and title != "Pinterest" else f"pin_{pin_id}",
+        "ext": "mp4" if media_type == "video" else media_url.rsplit(".", 1)[1].split("?")[0].lower(),
         "resolution": resolution or "original"
     }
 
@@ -143,14 +168,16 @@ def _select_best_video(videos):
         best = None
         max_res = 0
         for k, v in videos.items():
-            if isinstance(v, dict) and "url" in v:
+            if isinstance(v, dict) and "url" in v and is_valid_media_url(v["url"]):
                 res = v.get("width", 0) * v.get("height", 0)
                 if res >= max_res:
                     max_res = res
                     best = v
         return best or list(videos.values())[0] if videos else None
     elif isinstance(videos, list) and videos:
-        return max(videos, key=lambda x: x.get("width", 0) * x.get("height", 0))
+        valid = [x for x in videos if isinstance(x, dict) and "url" in x and is_valid_media_url(x["url"])]
+        if valid:
+            return max(valid, key=lambda x: x.get("width", 0) * x.get("height", 0))
     return None
 
 def _select_best_image(images):
@@ -159,9 +186,11 @@ def _select_best_image(images):
         max_res = 0
         for k, v in images.items():
             if isinstance(v, dict) and "url" in v:
-                res = v.get("width", 0) * v.get("height", 0)
-                if res >= max_res:
-                    max_res = res
-                    best = v
+                url = v["url"]
+                if is_valid_media_url(url):
+                    res = v.get("width", 0) * v.get("height", 0)
+                    if res >= max_res:
+                        max_res = res
+                        best = v
         return best or list(images.values())[0] if images else None
     return None

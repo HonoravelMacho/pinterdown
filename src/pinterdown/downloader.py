@@ -7,12 +7,10 @@ from .config import HEADERS, DEFAULT_TIMEOUT
 
 def sanitize_filename(name: str) -> str:
     """Sanitizes a string to be safely used as a filename across operating systems."""
-    # Remove invalid characters and punctuation
     name = re.sub(r'[\\/*?:"<>|#!]', "", name)
     name = re.sub(r'\s+', "_", name).strip("_")
     if not name:
         name = "pin_download"
-    # Limit length
     if len(name) > 150:
         name = name[:150]
     return name
@@ -34,26 +32,30 @@ def get_unique_filepath(output_dir: str, base_name: str, ext: str, force: bool =
             return filepath
         counter += 1
 
-def download_media(media_info: dict, output_dir: str = ".", custom_name: str = None, force: bool = False, timeout: int = DEFAULT_TIMEOUT) -> str:
-    """Downloads the media file (image or video) with stream and progress/status."""
+def download_media(media_info: dict, output_dir: str = ".", custom_name: str = None, force: bool = False, timeout: int = DEFAULT_TIMEOUT, debug: bool = False) -> str:
+    """Downloads the media file (image or video) with stream and robust naming based on pin ID or title."""
     url = media_info["url"]
     ext = media_info["ext"]
-    media_type = media_info["type"]
+    pin_id = media_info.get("pin_id", "unknown")
     
-    raw_name = custom_name if custom_name else media_info["title"]
-    base_name = sanitize_filename(raw_name)
+    if custom_name:
+        raw_name = custom_name
+    elif media_info.get("title") and media_info["title"] != f"pin_{pin_id}" and not media_info["title"].startswith("Pinterest"):
+        raw_name = media_info["title"]
+    else:
+        raw_name = f"pin_{pin_id}"
 
+    base_name = sanitize_filename(raw_name)
     filepath = get_unique_filepath(output_dir, base_name, ext, force=force)
 
-    # Handle HLS .m3u8 streams if ffmpeg is available
+    if debug:
+        print(f"[DEBUG] URL de download final: {url}")
+        print(f"[DEBUG] Caminho do arquivo de destino: {filepath}")
+
     if ext == "m3u8" or ".m3u8" in url:
         if not shutil.which("ffmpeg"):
             raise RuntimeError("Este vídeo requer conversão HLS (.m3u8), mas o 'ffmpeg' não foi encontrado no sistema.")
-        
-        # Use ffmpeg to download and merge stream
-        cmd = [
-            "ffmpeg", "-y", "-i", url, "-c", "copy", "-bsf:a", "aac_adtstoasc", filepath
-        ]
+        cmd = ["ffmpeg", "-y", "-i", url, "-c", "copy", "-bsf:a", "aac_adtstoasc", filepath]
         try:
             result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=120)
             if result.returncode != 0:
@@ -64,20 +66,14 @@ def download_media(media_info: dict, output_dir: str = ".", custom_name: str = N
         except Exception as e:
             raise RuntimeError(f"Falha ao executar ffmpeg: {e}")
 
-    # Standard stream download for images and mp4 videos
     try:
         response = requests.get(url, headers=HEADERS, stream=True, timeout=timeout)
         response.raise_for_status()
-
-        total_size = int(response.headers.get('content-length', 0))
-        downloaded = 0
 
         with open(filepath, 'wb') as f:
             for chunk in response.iter_content(chunk_size=8192):
                 if chunk:
                     f.write(chunk)
-                    downloaded += len(chunk)
-        
         return filepath
     except Exception as e:
         if os.path.exists(filepath):

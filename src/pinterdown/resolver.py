@@ -1,42 +1,69 @@
 import re
 import requests
-from urllib.parse import urlparse, urlunparse, parse_qs
+from urllib.parse import urlparse, urlunparse, parse_qs, unquote
 from .config import HEADERS, DEFAULT_TIMEOUT
 
-def resolve_url(url: str, timeout: int = DEFAULT_TIMEOUT) -> str:
+def resolve_url(url: str, timeout: int = DEFAULT_TIMEOUT, debug: bool = False) -> str:
     """Resolves short links (pin.it/...) and normalizes Pinterest URLs to canonical /pin/{id}/ format."""
     if not url.startswith("http://") and not url.startswith("https://"):
         url = "https://" + url
 
+    if debug:
+        print(f"[DEBUG] URL inicial: {url}")
+
     try:
-        response = requests.head(url, headers=HEADERS, allow_redirects=True, timeout=timeout)
-        final_url = response.url
-    except Exception:
-        # Fallback to GET if HEAD fails
+        response = requests.get(url, headers=HEADERS, allow_redirects=True, timeout=timeout)
+    except Exception as e:
+        raise RuntimeError(f"Erro ao resolver URL: {e}")
+
+    if debug:
+        print(f"[DEBUG] URL final da requisição: {response.url}")
+        print(f"[DEBUG] Histórico de redirecionamentos ({len(response.history)}):")
+        for h in response.history:
+            print(f"[DEBUG]   {h.status_code} -> {h.url} (Location: {h.headers.get('Location')})")
+
+    candidates = [response.url]
+    for h in response.history:
+        if h.url:
+            candidates.append(h.url)
+        loc = h.headers.get("Location")
+        if loc:
+            candidates.append(loc)
+
+    for c in list(candidates):
         try:
-            response = requests.get(url, headers=HEADERS, allow_redirects=True, timeout=timeout, stream=True)
-            final_url = response.url
-            response.close()
-        except Exception as e:
-            raise RuntimeError(f"Erro ao resolver URL: {e}")
+            parsed = urlparse(c)
+            qs = parse_qs(parsed.query)
+            if "next" in qs:
+                candidates.append(unquote(qs["next"][0]))
+        except Exception:
+            pass
 
-    # Extract Pin ID and build canonical pin URL
-    pin_id = extract_pin_id(final_url)
-    if pin_id and pin_id != "unknown":
-        return f"https://www.pinterest.com/pin/{pin_id}/"
+    pin_id = "unknown"
+    for c in candidates:
+        pid = extract_pin_id(c)
+        if pid and pid != "unknown":
+            pin_id = pid
+            break
 
-    # Fallback to general clean URL if no pin id found
-    parsed = urlparse(final_url)
-    clean_path = parsed.path.rstrip('/')
-    cleaned = urlunparse((parsed.scheme, parsed.netloc, clean_path, '', '', ''))
-    return cleaned
+    if debug:
+        print(f"[DEBUG] Pin ID extraído: {pin_id}")
+
+    if pin_id == "unknown":
+        raise RuntimeError("Não foi possível identificar o ID do Pin na URL fornecida.")
+
+    canonical_url = f"https://www.pinterest.com/pin/{pin_id}/"
+    if debug:
+        print(f"[DEBUG] URL canônica resolvida: {canonical_url}")
+    return canonical_url
 
 def extract_pin_id(url: str) -> str:
-    """Extracts the Pin ID from a normalized Pinterest URL."""
+    """Extracts the numeric Pin ID from a Pinterest URL or path string."""
+    if not url:
+        return "unknown"
     match = re.search(r'/pin/(\d+)', url)
     if match:
         return match.group(1)
-    # fallback to any digits sequence in path
     parts = [p for p in url.split('/') if p.isdigit()]
     if parts:
         return parts[-1]

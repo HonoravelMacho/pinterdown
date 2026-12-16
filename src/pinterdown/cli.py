@@ -23,6 +23,7 @@ def main():
     parser.add_argument("-q", "--quiet", action="store_true", help="Modo silencioso (imprime apenas caminho final ou erro)")
     parser.add_argument("--force", action="store_true", help="Permite sobrescrever arquivo existente")
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help=f"Timeout de rede em segundos (padrão: {DEFAULT_TIMEOUT})")
+    parser.add_argument("--debug", action="store_true", help="Exibe informações detalhadas de diagnóstico")
     parser.add_argument("-v", "--version", action="version", version=f"%(prog)s {__version__}")
 
     args = parser.parse_args()
@@ -35,12 +36,12 @@ def main():
         if not args.quiet and not args.json:
             print("[*] Resolvendo URL do Pinterest...")
         
-        resolved_url = resolve_url(args.url, timeout=args.timeout)
+        resolved_url = resolve_url(args.url, timeout=args.timeout, debug=args.debug)
 
         if not args.quiet and not args.json:
             print("[*] Extraindo informações da mídia...")
 
-        media_info = extract_media_info(resolved_url, timeout=args.timeout)
+        media_info = extract_media_info(resolved_url, timeout=args.timeout, debug=args.debug)
 
         # Apply type filters
         if args.only_image and media_info["type"] != "image":
@@ -49,19 +50,21 @@ def main():
             raise RuntimeError("O Pin selecionado é uma imagem, mas foi solicitado apenas vídeo (--only-video).")
 
         if not args.quiet and not args.json:
-            print(f"[*] Baixando {media_info['type']} ({media_info['resolution']}, formato .{media_info['ext']})...")
+            print(f"[*] Baixando {media_info['type']} (Pin ID: {media_info['pin_id']}, resolução {media_info['resolution']}, formato .{media_info['ext']})...")
 
         filepath = download_media(
             media_info,
             output_dir=args.output,
             custom_name=args.name,
             force=args.force,
-            timeout=args.timeout
+            timeout=args.timeout,
+            debug=args.debug
         )
 
         if args.json:
             output_data = {
                 "success": True,
+                "pin_id": media_info["pin_id"],
                 "type": media_info["type"],
                 "resolution": media_info["resolution"],
                 "format": media_info["ext"],
@@ -74,7 +77,7 @@ def main():
             print(filepath)
         else:
             print(f"\n[Sucesso] {media_info['type'].capitalize()} salvo com sucesso!")
-            print(f"Tipo: {media_info['type'].upper()} | Resolução: {media_info['resolution']} | Formato: .{media_info['ext']}")
+            print(f"Pin ID: {media_info['pin_id']} | Tipo: {media_info['type'].upper()} | Resolução: {media_info['resolution']} | Formato: .{media_info['ext']}")
             print(f"Destino: {filepath}")
 
     except Exception as e:
